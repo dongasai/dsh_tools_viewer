@@ -12,6 +12,9 @@
  * - 视图按会话渲染：`conversation.view` 的 props 直接给 `sessionId`，切会话即重取，不缓存跨会话
  *   数据（工具表随 scoped 注册、restrict、PTC 模式变化，缓存只会展示过期事实）。
  * - 语言：文案走 `ctx.locale` 的 `toolsViewer` 命名空间；注册时带 `locale: NS`，切语言即重绘。
+ * - 来源分组：工具定义里没有 owner 字段，`SOURCES` 表按命名推断归属（`mcp__<服务器>__` 精确，
+ *   其余精确名/前缀匹配），组间顺序由 `SOURCE_ORDER` 决定；分组与归属都在本文件算，
+ *   改表后刷新页面即生效，不需要重启 Harness。
  *
  * ## 两条实现约束（改代码时别踩）
  *
@@ -35,6 +38,120 @@
 
       /** 数据路由；与 Host 半边 `index.js` 里的常量逐字一致。 */
       const DATA_PATH = '/tools-viewer/data'
+
+      /** 分组展示顺序：与 `SOURCES` 表同序，MCP 服务器与「其他」排最后。 */
+      const SOURCE_ORDER = [
+        'core', 'search', 'gitea', 'debug-web', 'tool-activator', 'mcp-resources', 'cordis',
+        'teams', 'subagent', 'workflow', 'schedule', 'goal', 'terminal', 'session', 'other',
+      ]
+
+      /**
+       * 来源规则表。工具注册表不记录 owner，只能按命名推断归属：
+       * `mcp__<服务器>__<工具>` 精确归该服务器；其余先精确名、再前缀，命中即止；
+       * 都未命中的落「其他」。顺序即分组顺序，新增插件工具时在这里补一行。
+       */
+      const SOURCES = [
+        {
+          id: 'core',
+          names: [
+            'bash', 'read', 'write', 'edit', 'glob', 'grep', 'present', 'read_image', 'todo_write',
+            'ask_user_question', 'exit_plan_mode', 'skill', 'plugin_manager', 'job_list', 'job_kill', 'job_output', 'jobs',
+          ],
+        },
+        {
+          id: 'search',
+          names: [
+            'web_search', 'web_fetch', 'multi_search', 'advanced_search', 'free_search_test',
+            'video_search', 'platform_search', 'domain_search', 'research', 'cache_search', 'weather',
+          ],
+        },
+        { id: 'gitea', prefixes: ['gitea_'] },
+        { id: 'debug-web', names: ['dsh_debug_web'] },
+        { id: 'tool-activator', names: ['activate_tools'] },
+        { id: 'mcp-resources', names: ['list_mcp_resources', 'list_mcp_resource_templates', 'read_mcp_resource'] },
+        { id: 'cordis', prefixes: ['cordis_'] },
+        {
+          id: 'teams',
+          names: ['spawn_teammate', 'send_message', 'wait_agent', 'interrupt_agent', 'list_agents'],
+          prefixes: ['team_task_'],
+        },
+        { id: 'subagent', names: ['subagent', 'subagent_codex', 'subagent_fork', 'list_subagent_models'] },
+        { id: 'workflow', names: ['workflow'] },
+        { id: 'schedule', prefixes: ['schedule_'] },
+        { id: 'goal', names: ['goal', 'create_goal', 'get_goal', 'update_goal'] },
+        { id: 'terminal', prefixes: ['terminal_'] },
+        { id: 'session', prefixes: ['session_'] },
+      ]
+
+      /** 提示词段落名前缀 → 来源 id（`tool:` 段落按对应工具查）。 */
+      const SECTION_SOURCES = [
+        { prefix: 'free-search:', id: 'search' },
+        { prefix: 'team:', id: 'teams' },
+        { prefix: 'mcp-resource-servers', id: 'mcp-resources' },
+      ]
+
+      /** MCP 工具命名：`mcp__<服务器>__<工具>`。 */
+      const MCP_NAME = /^mcp__([\s\S]+?)__([\s\S]+)$/
+
+      /**
+       * 按名字推断一个工具的来源。
+       * @param name - 工具名。
+       * @returns `{ id, kind, server?, label }`；本地来源的 label 就是 id，显示时按 id 取文案。
+       */
+      function sourceOfTool(name) {
+        const mcp = MCP_NAME.exec(name)
+        if (mcp !== null) {
+          const server = mcp[1]
+          return { id: 'mcp:' + server, kind: 'mcp', server, label: 'MCP · ' + server }
+        }
+        for (const rule of SOURCES) {
+          if (rule.names !== undefined && rule.names.includes(name)) return { id: rule.id, kind: 'local', label: rule.id }
+          for (const prefix of rule.prefixes ?? []) {
+            if (name.startsWith(prefix)) return { id: rule.id, kind: 'local', label: rule.id }
+          }
+        }
+        return { id: 'other', kind: 'local', label: 'other' }
+      }
+
+      /**
+       * 按段落名推断来源：`tool:<工具名>` 跟随该工具，其余看前缀表。
+       * @param name - 段落名。
+       * @returns 来源对象；推断不出来时为 `undefined`。
+       */
+      function sourceOfSection(name) {
+        if (name.startsWith('tool:')) return sourceOfTool(name.slice('tool:'.length))
+        for (const entry of SECTION_SOURCES) {
+          if (name.startsWith(entry.prefix)) return { id: entry.id, kind: 'local', label: entry.id }
+        }
+        /* 框架级段落（身份、人格前缀/后缀、运行时上下文、界面约定）统一归「内核」。 */
+        for (const prefix of ['harness:', 'deployment:', 'context:', 'ui:', 'app:', 'runtime:']) {
+          if (name.startsWith(prefix)) return { id: 'core', kind: 'local', label: 'core' }
+        }
+        return { id: 'core', kind: 'local', label: 'core' }
+      }
+
+      /**
+       * 按来源把条目分组：组内保持传入顺序，组间按 SOURCE_ORDER，MCP 与「其他」排后。
+       * @param items - 待分组条目。
+       * @param resolve - 条目的来源对象。
+       * @returns `[{ source, items }]`。
+       */
+      function groupBySource(items, resolve) {
+        const bucket = new Map()
+        for (const item of items) {
+          const source = resolve(item)
+          const group = bucket.get(source.id)
+          if (group === undefined) bucket.set(source.id, { source, items: [item] })
+          else group.items.push(item)
+        }
+        const rank = (id) => {
+          if (String(id).startsWith('mcp:')) return 1000
+          const index = SOURCE_ORDER.indexOf(id)
+          return index === -1 ? 900 : index
+        }
+        return [...bucket.values()].sort((a, b) => rank(a.source.id) - rank(b.source.id)
+          || String(a.source.label).localeCompare(String(b.source.label)))
+      }
 
       /** 中文文案。 */
       const zh = {
@@ -62,6 +179,22 @@
         'tool.parameters': '参数 JSON Schema',
         'tool.noDescription': '（无说明）',
         'unit.chars': '{count} 字符',
+        'source.mcp': 'MCP · {server}',
+        'source.core': '内核',
+        'source.search': '联网搜索',
+        'source.gitea': 'Gitea 看板',
+        'source.debug-web': '网页调试',
+        'source.tool-activator': '工具门面',
+        'source.mcp-resources': 'MCP 资源',
+        'source.cordis': 'Cordis 运行时',
+        'source.teams': 'Agent Teams',
+        'source.subagent': '子代理',
+        'source.workflow': '工作流',
+        'source.schedule': '排程',
+        'source.goal': '目标',
+        'source.terminal': '终端',
+        'source.session': '会话检索',
+        'source.other': '其他',
         'empty.tools': '当前作用域没有可见工具',
         'empty.prompt': '没有可展示的提示词段落',
       }
@@ -92,13 +225,29 @@
         'tool.parameters': 'Parameter JSON Schema',
         'tool.noDescription': '(no description)',
         'unit.chars': '{count} chars',
+        'source.mcp': 'MCP · {server}',
+        'source.core': 'Core',
+        'source.search': 'Web search',
+        'source.gitea': 'Gitea board',
+        'source.debug-web': 'Page debugging',
+        'source.tool-activator': 'Tool front door',
+        'source.mcp-resources': 'MCP resources',
+        'source.cordis': 'Cordis runtime',
+        'source.teams': 'Agent Teams',
+        'source.subagent': 'Subagents',
+        'source.workflow': 'Workflow',
+        'source.schedule': 'Schedules',
+        'source.goal': 'Goals',
+        'source.terminal': 'Terminal',
+        'source.session': 'Session search',
+        'source.other': 'Other',
         'empty.tools': 'No visible tool in this scope',
         'empty.prompt': 'No prompt section to show',
       }
 
       /** 视图样式：只用主题 token，类名统一 `dsh-tv-` 前缀。 */
       const CSS = `
-.dsh-tv-root{display:flex;flex-direction:column;height:100%;min-height:0;flex:1 1 auto;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font-size:13px;line-height:1.5}
+.dsh-tv-root{display:flex;flex-direction:column;min-height:0;max-height:calc(100vh - 88px);background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font-size:13px;line-height:1.5}
 .dsh-tv-root *{box-sizing:border-box}
 .dsh-tv-bar{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--dsw-alias-border-l1);flex:0 0 auto;flex-wrap:wrap}
 .dsh-tv-tabs{display:inline-flex;gap:2px;padding:2px;border:1px solid var(--dsw-alias-border-l1);border-radius:8px;background:var(--dsw-alias-bg-layer-1)}
@@ -119,6 +268,12 @@
 .dsh-tv-search{margin:8px;padding:4px 8px;font:inherit;font-size:12px;border-radius:6px;border:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);flex:0 0 auto}
 .dsh-tv-search:focus{outline:none;border-color:var(--dsw-alias-brand-primary)}
 .dsh-tv-rows{list-style:none;margin:0;padding:0 4px 8px;overflow:auto;flex:1 1 auto;min-height:0}
+.dsh-tv-group-head{display:flex;align-items:center;padding:8px 8px 2px}
+.dsh-tv-group-toggle{display:flex;align-items:center;gap:6px;flex:1 1 auto;min-width:0;appearance:none;border:0;background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:11px;letter-spacing:.02em;padding:2px 0;cursor:pointer;text-align:left}
+.dsh-tv-group-toggle:hover{color:var(--dsw-alias-label-primary)}
+.dsh-tv-group-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dsh-tv-group-count{font-size:10px;padding:0 6px;border-radius:999px;border:1px solid var(--dsw-alias-border-l1);color:var(--dsw-alias-label-secondary)}
+.dsh-tv-row[data-indent="true"]{padding-left:12px}
 .dsh-tv-row{display:flex;flex-direction:column;gap:1px;width:100%;text-align:left;appearance:none;border:1px solid transparent;background:transparent;color:inherit;font:inherit;padding:5px 8px;border-radius:6px;cursor:pointer}
 .dsh-tv-row:hover{background:var(--dsw-alias-bg-layer-2)}
 .dsh-tv-row[data-active="true"]{background:var(--dsw-alias-bg-layer-2);border-color:var(--dsw-alias-border-l2)}
@@ -167,7 +322,7 @@
          * @returns React 元素。
          */
         function PromptEntry(props) {
-          const { entry, badge, copied, onCopy, t: translate } = props
+          const { entry, badge, copied, onCopy, source, t: translate } = props
           const [open, setOpen] = React.useState(false)
           const preview = entry.text.length > 240 ? entry.text.slice(0, 240) + '…' : entry.text
           return h('div', { className: 'dsh-tv-entry' },
@@ -182,6 +337,7 @@
                 h('span', { className: 'dsh-tv-caret' }, open ? '▾' : '▸'),
                 h('span', { className: 'dsh-tv-entry-name' }, entry.name),
                 h('span', { className: 'dsh-tv-badge' }, badge),
+                source === undefined ? null : h('span', { className: 'dsh-tv-badge' }, props.sourceLabel(source)),
                 h('span', { className: 'dsh-tv-entry-meta' }, translate('unit.chars', { count: entry.chars }))),
               h('button', {
                 type: 'button',
@@ -293,6 +449,56 @@
           }, [tools, query])
           const current = filtered.find((tool) => tool.name === selected) ?? filtered[0] ?? null
 
+          /** 折叠状态：键是来源 id，值 true 表示收起；搜索时强制展开。 */
+          const [collapsed, setCollapsed] = React.useState({})
+
+          /**
+           * 来源显示名：MCP 用服务器名，其余走命名空间文案，缺词条时退回 Host 给的 label。
+           * @param source - Host 交来的来源对象。
+           * @returns 显示名。
+           */
+          const sourceLabel = (source) => {
+            if (source === undefined || source === null) return ''
+            if (source.kind === 'mcp' || String(source.id).startsWith('mcp:')) {
+              return translate('source.mcp', { server: source.server ?? String(source.id).slice(4) })
+            }
+            const key = 'source.' + source.id
+            const text = translate(key)
+            return text === key ? source.label : text
+          }
+
+          /**
+           * 取一个工具的来源：优先用 Host 交来的 `source`，缺省时按名字现算。
+           * @param tool - 线上工具条目。
+           * @returns 来源对象。
+           */
+          const sourceOfEntry = (tool) => (tool.source === undefined ? sourceOfTool(tool.name) : tool.source)
+
+          /** 按来源分组的工具列表：组内保持 Host 的字母序，组间按 SOURCE_ORDER。 */
+          const groups = React.useMemo(() => groupBySource(filtered, sourceOfEntry), [filtered])
+
+          /** 按来源分组的提示词段落：`tool:<名>` 段落跟随对应工具的来源。 */
+          const sectionGroups = React.useMemo(() => groupBySource(sections, (entry) => sourceOfSection(entry.name)), [sections])
+
+          /**
+           * 工具行：名称 + 首行说明 + 延迟加载标记。
+           * @param tool - 线上工具条目。
+           * @returns React 元素。
+           */
+          const toolRow = (tool) => h('button', {
+            type: 'button',
+            className: 'dsh-tv-row',
+            'data-indent': 'true',
+            'data-active': String(current !== null && tool.name === current.name),
+            title: tool.name,
+            onClick: () => setSelected(tool.name),
+          },
+            h('span', { className: 'dsh-tv-row-name' }, tool.name),
+            h('span', { className: 'dsh-tv-row-desc' }, firstLine(tool.description) || translate('tool.noDescription')),
+            tool.deferLoading === true
+              ? h('span', { className: 'dsh-tv-badge' }, translate('badge.deferred'))
+              : null)
+
           const tabButton = (id, label, count) => h('button', {
             type: 'button',
             className: 'dsh-tv-tab',
@@ -337,22 +543,26 @@
                     'aria-label': translate('search.placeholder'),
                     onChange: (event) => setQuery(event.target.value),
                   }),
-                  h('ul', { className: 'dsh-tv-rows' }, filtered.map((tool) => h('li', { key: tool.name },
-                    h('button', {
-                      type: 'button',
-                      className: 'dsh-tv-row',
-                      'data-active': String(current !== null && tool.name === current.name),
-                      title: tool.name,
-                      onClick: () => setSelected(tool.name),
-                    },
-                      h('span', { className: 'dsh-tv-row-name' }, tool.name),
-                      h('span', { className: 'dsh-tv-row-desc' }, firstLine(tool.description) || translate('tool.noDescription')),
-                      tool.deferLoading === true
-                        ? h('span', { className: 'dsh-tv-badge' }, translate('badge.deferred'))
-                        : null))))),
+                  h('ul', { className: 'dsh-tv-rows' }, groups.flatMap((group) => {
+                    const id = group.source.id
+                    const open = query.trim() !== '' || collapsed[id] !== true
+                    const head = h('li', { className: 'dsh-tv-group-head', key: 'group:' + id },
+                      h('button', {
+                        type: 'button',
+                        className: 'dsh-tv-group-toggle',
+                        'aria-expanded': String(open),
+                        onClick: () => setCollapsed((value) => ({ ...value, [id]: open })),
+                      },
+                        h('span', { className: 'dsh-tv-caret' }, open ? '▾' : '▸'),
+                        h('span', { className: 'dsh-tv-group-label' }, sourceLabel(group.source)),
+                        h('span', { className: 'dsh-tv-group-count' }, String(group.items.length))))
+                    if (!open) return [head]
+                    return [head, ...group.items.map((tool) => h('li', { key: tool.name }, toolRow(tool)))]
+                  }))),
                 h('div', { className: 'dsh-tv-detail' },
                   h('div', { className: 'dsh-tv-detail-head' },
                     h('code', { className: 'dsh-tv-detail-name' }, current.name),
+                    h('span', { className: 'dsh-tv-badge' }, sourceLabel(sourceOfEntry(current))),
                     current.deferLoading === true
                       ? h('span', { className: 'dsh-tv-badge' }, translate('badge.deferred'))
                       : null,
@@ -380,14 +590,22 @@
               sections.length === 0
                 ? null
                 : h('div', { className: 'dsh-tv-group' }, translate('label.sections')),
-              sections.map((entry) => h(PromptEntry, {
-                key: 'section:' + entry.name,
-                entry,
-                badge: translate('label.sections'),
-                copied,
-                onCopy: copyText,
-                t: translate,
-              })),
+              sectionGroups.flatMap((group) => [
+                h('div', { className: 'dsh-tv-group-head', key: 'section-group:' + group.source.id },
+                  h('div', { className: 'dsh-tv-group-toggle' },
+                    h('span', { className: 'dsh-tv-group-label' }, sourceLabel(group.source)),
+                    h('span', { className: 'dsh-tv-group-count' }, String(group.items.length)))),
+                ...group.items.map((entry) => h(PromptEntry, {
+                  key: 'section:' + entry.name,
+                  entry,
+                  badge: translate('label.sections'),
+                  source: sourceOfSection(entry.name),
+                  copied,
+                  onCopy: copyText,
+                  sourceLabel,
+                  t: translate,
+                })),
+              ]),
               contexts.length === 0
                 ? null
                 : h('div', { className: 'dsh-tv-group' }, translate('label.contexts')),
@@ -397,6 +615,7 @@
                 badge: translate('label.contexts'),
                 copied,
                 onCopy: copyText,
+                sourceLabel,
                 t: translate,
               })))
           }
