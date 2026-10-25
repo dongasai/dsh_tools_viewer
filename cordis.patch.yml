@@ -1,0 +1,20 @@
+# 工具与提示词查看器（@dongasai/dsh-tools-viewer）
+#
+# 一个 bundle 两半：
+#   - Host 半边（index.js）注册一条只读路由 GET /tools-viewer/data?sessionId=…，
+#     从 ctx.tools 与 ctx.systemPrompt 读出该会话的模型可见面；
+#   - 浏览器半边（client.js，由 package.json 的 dsh.client 声明）往会话里注册一个
+#     「工具」视图，列出工具定义与组装后的提示词段落。
+#
+# 只插入一行插件；浏览器半边由 dsh-client-modules 扫描同一行的 dsh.client 得到，
+# 不在这里重复注册。
+#
+# 依赖（都在宿主层，同层注入即可解析）：
+#   - webServer    ：数据路由载体
+#   - connection   ：信任围栏（requestRejection）
+#   - agents       ：sessionId → Agent 解析
+#   - tools        ：工具注册表（schemas(agent)）
+#   - systemPrompt ：提示词组装（assemble({ scope: agent })）
+- insert:
+    - id: tools-viewer
+      name: '@dongasai/dsh-tools-viewer'

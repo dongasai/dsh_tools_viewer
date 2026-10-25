@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Tools & Prompt Viewer">
+  <rect x="6" y="10" width="52" height="44" rx="8" fill="#247bbf" opacity="0.14"/>
+  <rect x="12" y="16" width="22" height="6" rx="3" fill="#247bbf"/>
+  <rect x="12" y="28" width="40" height="4" rx="2" fill="#247bbf" opacity="0.7"/>
+  <rect x="12" y="36" width="30" height="4" rx="2" fill="#247bbf" opacity="0.55"/>
+  <rect x="12" y="44" width="20" height="4" rx="2" fill="#247bbf" opacity="0.4"/>
+  <circle cx="46" cy="20" r="6" fill="none" stroke="#247bbf" stroke-width="3"/>
+  <path d="M50.5 24.5 56 30" stroke="#247bbf" stroke-width="3" stroke-linecap="round"/>
+</svg>

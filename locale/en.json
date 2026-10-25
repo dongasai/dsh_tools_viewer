@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Tools & Prompt Viewer",
+    "description": "Adds a Tools view to every session: the tool definitions the model actually sees (name, description, parameter JSON Schema, deferred-loading flag) plus the assembled system prompt sections and runtime context. Read-only, searchable, expandable, copyable."
+  }
+}
