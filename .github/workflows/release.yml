@@ -1,11 +1,7 @@
-name: publish
+name: release
 
-# 推版本 tag 时发布 npm 并创建 GitHub Release（Trusted Publishing / OIDC，无需 NPM_TOKEN）。
-# npm 上还没有该包；首次使用前先在 npmjs.com 上手动发布一次，再登记 Trusted Publisher。
-# 等价命令（由维护者执行）：
-#   npm trust github @dongasai/dsh-tools-viewer --file publish.yml --repo dongasai/dsh_tools_viewer --allow-publish
-# 注意：当前仓库没有可用的 GitHub 远端；先创建 GitHub 仓库并推送后，这个 workflow 才会生效。
-# 之后每个 release：改版本 → commit → 打同名版本 tag → push。
+# 推版本 tag 时只创建 GitHub Release；本包 private，不发布 npm。
+# 安装走 GitHub / link：dsh plugin --profile web add github:dongasai/dsh_tools_viewer
 on:
   push:
     tags:
@@ -14,10 +10,9 @@ on:
 
 permissions:
   contents: write
-  id-token: write
 
 jobs:
-  publish:
+  release:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -39,25 +34,10 @@ jobs:
               ;;
           esac
 
-      - name: Run tests
+      - name: Run checks
         run: |
           node --check index.js
           node --check client.js
-
-      - name: Check if version is already published
-        id: published
-        run: |
-          NAME=$(node -p 'require("./package.json").name')
-          VERSION=$(node -p 'require("./package.json").version')
-          if npm view "${NAME}@${VERSION}" version --registry https://registry.npmjs.org/ >/dev/null 2>&1; then
-            echo "already=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "already=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Publish to npm
-        if: steps.published.outputs.already != 'true'
-        run: npm publish --provenance --access public --registry https://registry.npmjs.org/
 
       - name: Create GitHub Release
         env:

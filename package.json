@@ -1,6 +1,7 @@
 {
   "name": "@dongasai/dsh-tools-viewer",
   "version": "0.1.0",
+  "private": true,
   "license": "MIT",
   "type": "module",
   "description": "Read-only viewer for the tools and prompt sections a session's model actually sees: tool name, description, parameter JSON Schema, deferred-loading flag, plus assembled system prompt sections and runtime context.",
@@ -41,10 +42,6 @@
     "prompt",
     "viewer"
   ],
-  "publishConfig": {
-    "access": "public",
-    "registry": "https://registry.npmjs.org/"
-  },
   "engines": {
     "dsh": ">=0.3.0-rc.2 <=0.3.0-rc.2"
   },

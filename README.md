@@ -1,5 +1,8 @@
 # 工具与提示词查看器（@dongasai/dsh-tools-viewer）
 
+> 分发：只通过 GitHub / 本地 link 安装，**不发布 npm**（package 为 `private`）。推版本 tag 由
+> `.github/workflows/release.yml` 创建 GitHub Release。
+
 在 DSH Web GUI 的每个会话里加一个「工具」视图，用来看清**这个会话的模型到底拿到了什么**：
 
 - **工具**：当前作用域可见的每个工具的名称、说明（模型侧提示词）、参数 JSON Schema、延迟加载标记、该定义占用的字符数，**按来源分组**（内核 / 各插件 / 各 MCP 服务器），组可折叠、可搜索。
@@ -40,6 +43,12 @@
 
 ```bash
 dsh plugin install /path/to/dsh_tools_viewer
+```
+
+也可以直接从 GitHub 装（没有 npm 包）：
+
+```bash
+dsh plugin --profile web add github:dongasai/dsh_tools_viewer
 ```
 
 或手动在 profile 的 `package.json` 里加依赖，并在 `dsh.profile.bundles` 里加入 `@dongasai/dsh-tools-viewer`。
