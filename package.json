@@ -47,5 +47,9 @@
   },
   "engines": {
     "dsh": ">=0.3.0-rc.2 <=0.3.0-rc.2"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/dongasai/dsh_tools_viewer.git"
   }
 }
